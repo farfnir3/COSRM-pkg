@@ -1,0 +1,3 @@
+int16[] motor_angles
+---
+int16 sum
