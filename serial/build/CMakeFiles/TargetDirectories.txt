@@ -1,0 +1,10 @@
+/home/hjt/serial/build/CMakeFiles/uninstall.dir
+/home/hjt/serial/build/CMakeFiles/serial_uninstall.dir
+/home/hjt/serial/build/CMakeFiles/serial.dir
+/home/hjt/serial/build/CMakeFiles/test.dir
+/home/hjt/serial/build/CMakeFiles/edit_cache.dir
+/home/hjt/serial/build/CMakeFiles/rebuild_cache.dir
+/home/hjt/serial/build/CMakeFiles/list_install_components.dir
+/home/hjt/serial/build/CMakeFiles/install.dir
+/home/hjt/serial/build/CMakeFiles/install/local.dir
+/home/hjt/serial/build/CMakeFiles/install/strip.dir
