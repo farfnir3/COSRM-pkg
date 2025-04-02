@@ -18,6 +18,28 @@ class MotorAngleSet : public rclcpp::Node {
         MotorAngleSet() : Node("motor_angle") {
             motor_angle_set_ = this->create_service<MotorAngles>(
                 "motor_angle_set", std::bind(&MotorAngleSet::callback_dec2hex, this, std::placeholders::_1, std::placeholders::_2));
+            
+            ros_ser.setPort("/dev/ttyUSB0");
+            ros_ser.setBaudrate(115200);
+            serial::Timeout to =serial::Timeout::simpleTimeout(1000);
+            ros_ser.setTimeout(to);
+            try {
+                ros_ser.open();
+            } 
+            catch (serial::IOException& err) {
+                RCLCPP_ERROR(this->get_logger(), "Open serial failed!!");
+                rclcpp::shutdown();
+            }
+            RCLCPP_INFO(this->get_logger(),"Check serial port ttyUSB0");
+            if (ros_ser.isOpen()) {
+                RCLCPP_INFO(this->get_logger(),"Serial is opened");
+                std::thread([this]() { this->readLoop(); }).detach();
+            }
+            else {
+                RCLCPP_ERROR(this->get_logger(),"Serial port is not open!!!");
+                rclcpp::shutdown();
+            }
+            
         }
 
         u_int8_t checksum_cal(u_int8_t buf[6], size_t len){
@@ -42,7 +64,7 @@ class MotorAngleSet : public rclcpp::Node {
             buffer[0] = 0x01;
             for(size_t i = 0; i < motor_count; i++){
                 if(req->motor_angles[i] < 0 || req->motor_angles[i] > 10000) {
-                    std::cout<<"wrong data: "<< i <<std::endl;
+                    std::cout<<"wrong data: "<< i+1 <<std::endl;
                     check_flag = 0;
                 }
 
@@ -57,9 +79,24 @@ class MotorAngleSet : public rclcpp::Node {
                 }
             }
             std::string telegram_ = uint8ToHexString(buffer, (2*motor_count)+1);
-            std::cout<<telegram_<<std::endl;
+            std::cout<<"The telegram is "<<telegram_<<std::endl;
             ros_ser.write(buffer, 6);
-            //ros_ser.write(buffer, 6);
+        }
+
+        void readLoop() {
+            while (rclcpp::ok()) {
+                try {
+                    std::string data = ros_ser.read(ros_ser.available());
+                    if(data != "") {
+                    RCLCPP_INFO(this->get_logger(), "Received: %s", data.c_str());}
+                } catch (serial::PortNotOpenedException& e) {
+                    RCLCPP_ERROR(this->get_logger(), "Port not open");
+                    break; 
+                } catch (serial::SerialException& e) {
+                    RCLCPP_ERROR(this->get_logger(), e.what());
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+            }
         }
 
         std::string uint8ToHexString(const uint8_t arr[], size_t length) {
@@ -76,26 +113,6 @@ class MotorAngleSet : public rclcpp::Node {
 int main(int argc, char *argv[]){
     rclcpp::init(argc, argv);
     auto node = std::make_shared<MotorAngleSet>();
-    ros_ser.setPort("/dev/ttyUSB0");
-    ros_ser.setBaudrate(115200);
-    serial::Timeout to =serial::Timeout::simpleTimeout(1000);
-    ros_ser.setTimeout(to);
-    try {
-        ros_ser.open();
-    } 
-    catch (serial::IOException& err) {
-        RCLCPP_ERROR(node->get_logger(), "Open serial failed!!");
-        rclcpp::shutdown();
-        return -1;
-    }
-    RCLCPP_INFO(node->get_logger(),"Check serial port ttyUSB0");
-    if (ros_ser.isOpen())
-        RCLCPP_INFO(node->get_logger(),"Serial is opened");
-    else {
-        RCLCPP_ERROR(node->get_logger(),"Serial port is not open!!!");
-        rclcpp::shutdown();
-        return -1;
-    }
     rclcpp::spin(node);
     rclcpp::shutdown();
     ros_ser.close();
