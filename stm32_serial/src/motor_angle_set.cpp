@@ -56,15 +56,18 @@ class MotorAngleSet : public rclcpp::Node {
         size_t motor_count = 2;
 
         void callback_dec2hex(const std::shared_ptr<MotorAngles::Request> req, std::shared_ptr<MotorAngles::Response> rep) {
-            RCLCPP_INFO(this->get_logger(), "Set motor angle: [%d,%d]",req->motor_angles[0], req->motor_angles[1]);
+            for(size_t i = 0; i < motor_count; i++) {
+                RCLCPP_INFO(this->get_logger(), "Set motor %zu angle: %d", i+1, req->motor_angles[i]);
+            }
 
             uint8_t buffer[10] = {0};
             int check_flag = 1;
             
             buffer[0] = 0x01;
-            for(size_t i = 0; i < motor_count; i++){
+            for(size_t i = 0; i < motor_count; i++) {
                 if(req->motor_angles[i] < 0 || req->motor_angles[i] > 10000) {
-                    std::cout<<"wrong data: "<< i+1 <<std::endl;
+                    RCLCPP_WARN(this->get_logger(), "Wrong angle input: %zu", i+1);
+                    //std::cout<<"wrong angle: "<< i+1 <<std::endl;
                     check_flag = 0;
                 }
 
@@ -73,13 +76,14 @@ class MotorAngleSet : public rclcpp::Node {
                 buffer[2*i+1] = highbyte;
                 buffer[2*i+2] = lowbyte;
 
-                if(check_flag == 1){
+                if(check_flag == 1) {
                     rep->sum = checksum_cal(buffer, 2*motor_count+1);
                     buffer[(2*motor_count)+1] = rep->sum;
                 }
             }
             std::string telegram_ = uint8ToHexString(buffer, (2*motor_count)+1);
-            std::cout<<"The telegram is "<<telegram_<<std::endl;
+            RCLCPP_INFO(this->get_logger(), "The telegram is %s", telegram_.c_str());
+            //std::cout<<"The telegram is "<<telegram_<<std::endl;
             ros_ser.write(buffer, 6);
         }
 
@@ -110,7 +114,7 @@ class MotorAngleSet : public rclcpp::Node {
 };
 
 
-int main(int argc, char *argv[]){
+int main(int argc, char *argv[]) {
     rclcpp::init(argc, argv);
     auto node = std::make_shared<MotorAngleSet>();
     rclcpp::spin(node);
