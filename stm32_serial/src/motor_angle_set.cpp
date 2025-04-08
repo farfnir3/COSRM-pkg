@@ -42,7 +42,7 @@ class MotorAngleSet : public rclcpp::Node {
             
         }
 
-        u_int8_t checksum_cal(u_int8_t buf[6], size_t len){
+        u_int8_t checksum_cal(u_int8_t buf[10], size_t len){
             uint8_t checksum = 0;
             for(size_t i = 0; i < len; i++){
                 checksum += buf[i];
@@ -53,7 +53,7 @@ class MotorAngleSet : public rclcpp::Node {
 
     private:
         rclcpp::Service<MotorAngles>::SharedPtr motor_angle_set_;
-        size_t motor_count = 2;
+        size_t motor_count = 1;    //电机数量
 
         void callback_dec2hex(const std::shared_ptr<MotorAngles::Request> req, std::shared_ptr<MotorAngles::Response> rep) {
             for(size_t i = 0; i < motor_count; i++) {
@@ -61,7 +61,7 @@ class MotorAngleSet : public rclcpp::Node {
             }
 
             uint8_t buffer[10] = {0};
-            int check_flag = 1;
+            int check_flag = 2;
             
             buffer[0] = 0x01;
             for(size_t i = 0; i < motor_count; i++) {
@@ -80,8 +80,9 @@ class MotorAngleSet : public rclcpp::Node {
                     rep->sum = checksum_cal(buffer, 2*motor_count+1);
                     buffer[(2*motor_count)+1] = rep->sum;
                 }
+                check_flag = 1;
             }
-            std::string telegram_ = uint8ToHexString(buffer, (2*motor_count)+1);
+            std::string telegram_ = uint8ToHexString(buffer, (2*motor_count)+2);
             RCLCPP_INFO(this->get_logger(), "The telegram is %s", telegram_.c_str());
             //std::cout<<"The telegram is "<<telegram_<<std::endl;
             ros_ser.write(buffer, 6);
@@ -99,7 +100,7 @@ class MotorAngleSet : public rclcpp::Node {
                 } catch (serial::SerialException& e) {
                     RCLCPP_ERROR(this->get_logger(), e.what());
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
             }
         }
 
