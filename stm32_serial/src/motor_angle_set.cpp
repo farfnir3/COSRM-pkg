@@ -92,7 +92,7 @@ class MotorAngleSet : public rclcpp::Node {
                 try {
                     std::string data = ros_ser.read(ros_ser.available());
                     if(data != "") {
-                    RCLCPP_INFO(this->get_logger(), "Received: %s", data.c_str());}
+                    RCLCPP_INFO(this->get_logger(), "Received: \n%s", data.c_str());}
                 } catch (serial::PortNotOpenedException& e) {
                     RCLCPP_ERROR(this->get_logger(), "Port not open");
                     break; 
