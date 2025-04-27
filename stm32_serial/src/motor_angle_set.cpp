@@ -8,7 +8,9 @@
 #include "message_filters/time_synchronizer.h"
 #include "std_msgs/msg/string.hpp"
 #include "motor_angle/srv/motor_angle.hpp"
+#include "motor_angle/srv/single_module.hpp"
 using MotorAngles = motor_angle::srv::MotorAngle;
+using SingleModule = motor_angle::srv::SingleModule;
 
 
 
@@ -17,7 +19,10 @@ class MotorAngleSet : public rclcpp::Node {
     public:
         MotorAngleSet() : Node("motor_angle") {
             motor_angle_set_ = this->create_service<MotorAngles>(
-                "motor_angle_set", std::bind(&MotorAngleSet::callback_dec2hex, this, std::placeholders::_1, std::placeholders::_2));
+                "motor_angle_set", std::bind(&MotorAngleSet::callback_set_angles, this, std::placeholders::_1, std::placeholders::_2));
+
+            single_module_set_ = this->create_service<SingleModule>(
+                "single_module_set", std::bind(&MotorAngleSet::callback_set_module, this, std::placeholders::_1, std::placeholders::_2));
             
             ros_ser.setPort("/dev/ttyUSB0");
             ros_ser.setBaudrate(115200);
@@ -39,7 +44,6 @@ class MotorAngleSet : public rclcpp::Node {
                 RCLCPP_ERROR(this->get_logger(),"Serial port is not open!!!");
                 rclcpp::shutdown();
             }
-            
         }
 
         u_int8_t checksum_cal(u_int8_t buf[10], size_t len){
@@ -53,15 +57,16 @@ class MotorAngleSet : public rclcpp::Node {
 
     private:
         rclcpp::Service<MotorAngles>::SharedPtr motor_angle_set_;
-        size_t motor_count = 1;    //电机数量
+        rclcpp::Service<SingleModule>::SharedPtr single_module_set_;
+        size_t motor_count = 2;    //电机数量
 
-        void callback_dec2hex(const std::shared_ptr<MotorAngles::Request> req, std::shared_ptr<MotorAngles::Response> rep) {
+        void callback_set_angles(const std::shared_ptr<MotorAngles::Request> req, std::shared_ptr<MotorAngles::Response> rep) {
             for(size_t i = 0; i < motor_count; i++) {
                 RCLCPP_INFO(this->get_logger(), "Set motor %zu angle: %d", i+1, req->motor_angles[i]);
             }
 
             uint8_t buffer[10] = {0};
-            int check_flag = 2;
+            int check_flag = 1;
             
             buffer[0] = 0x01;
             for(size_t i = 0; i < motor_count; i++) {
@@ -75,17 +80,47 @@ class MotorAngleSet : public rclcpp::Node {
                 u_int8_t lowbyte = static_cast<uint8_t>(req->motor_angles[i] & 0xFF);
                 buffer[2*i+1] = highbyte;
                 buffer[2*i+2] = lowbyte;
-
-                if(check_flag == 1) {
-                    rep->sum = checksum_cal(buffer, 2*motor_count+1);
-                    buffer[(2*motor_count)+1] = rep->sum;
-                }
-                check_flag = 1;
             }
+            if(check_flag == 1) {
+                rep->sum = checksum_cal(buffer, 2*motor_count+1);
+                buffer[(2*motor_count)+1] = rep->sum;
+            }
+
             std::string telegram_ = uint8ToHexString(buffer, (2*motor_count)+2);
             RCLCPP_INFO(this->get_logger(), "The telegram is %s", telegram_.c_str());
             //std::cout<<"The telegram is "<<telegram_<<std::endl;
-            ros_ser.write(buffer, 6);
+            ros_ser.write(buffer, (2*motor_count)+2);
+        }
+
+        void callback_set_module(const std::shared_ptr<SingleModule::Request> req, std::shared_ptr<SingleModule::Response> rep) {
+            RCLCPP_INFO(this->get_logger(), "Set module %d angles: %d, %d", req->module_id, req->motor_angles[0], req->motor_angles[1]);
+            
+            uint8_t buffer[10] = {0};
+            int check_flag = 1;
+
+            buffer[0] = 0x03;
+            buffer[1] = static_cast<uint8_t>(req->module_id);
+            for(size_t i = 0; i < 2; i++) {
+                if(req->motor_angles[i] < 0 || req->motor_angles[i] > 10000) {
+                    RCLCPP_WARN(this->get_logger(), "Wrong angle input: %zu", i+1);
+                    //std::cout<<"wrong angle: "<< i+1 <<std::endl;
+                    check_flag = 0;
+                }
+
+                u_int8_t highbyte = static_cast<uint8_t>((req->motor_angles[i] >> 8) & 0xFF);
+                u_int8_t lowbyte = static_cast<uint8_t>(req->motor_angles[i] & 0xFF);
+                buffer[2*i+2] = highbyte;
+                buffer[2*i+3] = lowbyte;
+            }
+            if(check_flag == 1) {
+                rep->sum = checksum_cal(buffer, 6);
+                buffer[6] = rep->sum;
+            }
+
+            std::string telegram_ = uint8ToHexString(buffer, 7);
+            RCLCPP_INFO(this->get_logger(), "The telegram is %s", telegram_.c_str());
+            //std::cout<<"The telegram is "<<telegram_<<std::endl;
+            ros_ser.write(buffer, 7);
         }
 
         void readLoop() {
@@ -100,7 +135,7 @@ class MotorAngleSet : public rclcpp::Node {
                 } catch (serial::SerialException& e) {
                     RCLCPP_ERROR(this->get_logger(), e.what());
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
             }
         }
 

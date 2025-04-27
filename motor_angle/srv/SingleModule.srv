@@ -1,0 +1,4 @@
+int16 module_id
+int16[] motor_angles
+---
+int16 sum
