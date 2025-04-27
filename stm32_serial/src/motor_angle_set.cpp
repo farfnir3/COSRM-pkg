@@ -58,22 +58,27 @@ class MotorAngleSet : public rclcpp::Node {
     private:
         rclcpp::Service<MotorAngles>::SharedPtr motor_angle_set_;
         rclcpp::Service<SingleModule>::SharedPtr single_module_set_;
-        size_t motor_count = 2;    //电机数量
+        size_t motor_count = 8;    //电机数量
 
         void callback_set_angles(const std::shared_ptr<MotorAngles::Request> req, std::shared_ptr<MotorAngles::Response> rep) {
-            for(size_t i = 0; i < motor_count; i++) {
+            size_t counts = std::size(req->motor_angles);
+            std::cout<<"size of request is "<<counts<<std::endl;
+            if (counts != motor_count){
+                RCLCPP_WARN(this->get_logger(), "Wrong motor counts, check again!");
+                return;
+            }
+            for(size_t i = 0; i < counts; i++) {
                 RCLCPP_INFO(this->get_logger(), "Set motor %zu angle: %d", i+1, req->motor_angles[i]);
             }
 
-            uint8_t buffer[10] = {0};
-            int check_flag = 1;
+            uint8_t buffer[20] = {0};
             
             buffer[0] = 0x01;
-            for(size_t i = 0; i < motor_count; i++) {
+            for(size_t i = 0; i < counts; i++) {
                 if(req->motor_angles[i] < 0 || req->motor_angles[i] > 10000) {
                     RCLCPP_WARN(this->get_logger(), "Wrong angle input: %zu", i+1);
                     //std::cout<<"wrong angle: "<< i+1 <<std::endl;
-                    check_flag = 0;
+                    return;
                 }
 
                 u_int8_t highbyte = static_cast<uint8_t>((req->motor_angles[i] >> 8) & 0xFF);
@@ -81,30 +86,37 @@ class MotorAngleSet : public rclcpp::Node {
                 buffer[2*i+1] = highbyte;
                 buffer[2*i+2] = lowbyte;
             }
-            if(check_flag == 1) {
-                rep->sum = checksum_cal(buffer, 2*motor_count+1);
-                buffer[(2*motor_count)+1] = rep->sum;
-            }
+            rep->sum = checksum_cal(buffer, 2*counts+1);
+            buffer[(2*counts)+1] = rep->sum;
 
-            std::string telegram_ = uint8ToHexString(buffer, (2*motor_count)+2);
+            std::string telegram_ = uint8ToHexString(buffer, (2*counts)+2);
             RCLCPP_INFO(this->get_logger(), "The telegram is %s", telegram_.c_str());
             //std::cout<<"The telegram is "<<telegram_<<std::endl;
-            ros_ser.write(buffer, (2*motor_count)+2);
+            ros_ser.write(buffer, (2*counts)+2);
         }
 
         void callback_set_module(const std::shared_ptr<SingleModule::Request> req, std::shared_ptr<SingleModule::Response> rep) {
+            size_t counts = std::size(req->motor_angles);
+            std::cout<<"size of request is "<<counts<<std::endl;
+            if (counts != 2){
+                RCLCPP_WARN(this->get_logger(), "Wrong motor counts, check again!");
+                return;
+            }
             RCLCPP_INFO(this->get_logger(), "Set module %d angles: %d, %d", req->module_id, req->motor_angles[0], req->motor_angles[1]);
             
             uint8_t buffer[10] = {0};
-            int check_flag = 1;
 
             buffer[0] = 0x03;
             buffer[1] = static_cast<uint8_t>(req->module_id);
+            if (buffer[1] > 4) {
+                RCLCPP_WARN(this->get_logger(), "Wrong module id, check again!");
+                return;
+            }
             for(size_t i = 0; i < 2; i++) {
                 if(req->motor_angles[i] < 0 || req->motor_angles[i] > 10000) {
                     RCLCPP_WARN(this->get_logger(), "Wrong angle input: %zu", i+1);
                     //std::cout<<"wrong angle: "<< i+1 <<std::endl;
-                    check_flag = 0;
+                    return;
                 }
 
                 u_int8_t highbyte = static_cast<uint8_t>((req->motor_angles[i] >> 8) & 0xFF);
@@ -112,10 +124,8 @@ class MotorAngleSet : public rclcpp::Node {
                 buffer[2*i+2] = highbyte;
                 buffer[2*i+3] = lowbyte;
             }
-            if(check_flag == 1) {
-                rep->sum = checksum_cal(buffer, 6);
-                buffer[6] = rep->sum;
-            }
+            rep->sum = checksum_cal(buffer, 6);
+            buffer[6] = rep->sum;
 
             std::string telegram_ = uint8ToHexString(buffer, 7);
             RCLCPP_INFO(this->get_logger(), "The telegram is %s", telegram_.c_str());
