@@ -108,7 +108,7 @@ class MotorAngleSet : public rclcpp::Node {
 
             buffer[0] = 0x03;
             buffer[1] = static_cast<uint8_t>(req->module_id);
-            if (buffer[1] > 4) {
+            if (buffer[1] > 5) {
                 RCLCPP_WARN(this->get_logger(), "Wrong module id, check again!");
                 return;
             }
@@ -145,7 +145,7 @@ class MotorAngleSet : public rclcpp::Node {
                 } catch (serial::SerialException& e) {
                     RCLCPP_ERROR(this->get_logger(), e.what());
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
             }
         }
 
