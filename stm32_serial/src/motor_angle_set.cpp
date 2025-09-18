@@ -2,6 +2,11 @@
 #include <memory>
 #include <string>
 #include <cstdint>
+#include <vector>
+#include <sstream>
+#include <iostream>
+#include <unordered_map>
+
 #include "serial/serial.h"
 #include "rclcpp/rclcpp.hpp"
 #include "message_filters/subscriber.h"
@@ -9,8 +14,10 @@
 #include "std_msgs/msg/string.hpp"
 #include "motor_angle/srv/motor_angle.hpp"
 #include "motor_angle/srv/single_module.hpp"
+#include "motor_angle/msg/motor_state.hpp"
 using MotorAngles = motor_angle::srv::MotorAngle;
 using SingleModule = motor_angle::srv::SingleModule;
+using MotorState = motor_angle::msg::MotorState;
 
 
 
@@ -23,7 +30,9 @@ class MotorAngleSet : public rclcpp::Node {
 
             single_module_set_ = this->create_service<SingleModule>(
                 "single_module_set", std::bind(&MotorAngleSet::callback_set_module, this, std::placeholders::_1, std::placeholders::_2));
-            
+                
+            motor_state_pub_ = this->create_publisher<MotorState>("motor_state", 10);
+                
             ros_ser.setPort("/dev/ttyUSB0");
             ros_ser.setBaudrate(115200);
             serial::Timeout to =serial::Timeout::simpleTimeout(1000);
@@ -58,7 +67,12 @@ class MotorAngleSet : public rclcpp::Node {
     private:
         rclcpp::Service<MotorAngles>::SharedPtr motor_angle_set_;
         rclcpp::Service<SingleModule>::SharedPtr single_module_set_;
+        rclcpp::Publisher<MotorState>::SharedPtr motor_state_pub_;
+
         size_t motor_count = 8;    //电机数量
+
+        std::string buffer_;
+        std::unordered_map<std::string, std::vector<int>> parsedData_;
 
         void callback_set_angles(const std::shared_ptr<MotorAngles::Request> req, std::shared_ptr<MotorAngles::Response> rep) {
             size_t counts = std::size(req->motor_angles);
@@ -133,12 +147,30 @@ class MotorAngleSet : public rclcpp::Node {
             ros_ser.write(buffer, 7);
         }
 
+        void publishData() {
+            auto msg = MotorState();
+    
+            if (parsedData_.count("Position")) {
+                msg.position = parsedData_["Position"];
+            }
+            if (parsedData_.count("Torque")) {
+                msg.torque = parsedData_["Torque"];
+            }
+    
+            motor_state_pub_->publish(msg);
+            RCLCPP_INFO(this->get_logger(),
+                        "MotorState: Position=%zu Torque=%zu",
+                        msg.position.size(), msg.torque.size());
+        }
+
         void readLoop() {
             while (rclcpp::ok()) {
                 try {
                     std::string data = ros_ser.read(ros_ser.available());
                     if(data != "") {
-                    RCLCPP_INFO(this->get_logger(), "Received: \n%s", data.c_str());}
+                    RCLCPP_INFO(this->get_logger(), "Received: \n%s", data.c_str());
+                    handleIncomingData(data);
+                    }
                 } catch (serial::PortNotOpenedException& e) {
                     RCLCPP_ERROR(this->get_logger(), "Port not open");
                     break; 
@@ -147,6 +179,47 @@ class MotorAngleSet : public rclcpp::Node {
                 }
                 std::this_thread::sleep_for(std::chrono::milliseconds(200));
             }
+        }
+
+        std::vector<int> parseNumbers(const std::string& input) {
+            std::vector<int> values;
+            size_t start = input.find('[');
+            size_t end   = input.find(']');
+            if (start == std::string::npos || end == std::string::npos || start >= end) {
+                return values; // 不完整
+            }
+        
+            std::string numbers = input.substr(start + 1, end - start - 1);
+            std::stringstream ss(numbers);
+            std::string item;
+        
+            while (std::getline(ss, item, ',')) {
+                try {
+                    values.push_back(std::stoi(item));
+                } catch (...) {
+                    RCLCPP_WARN(rclcpp::get_logger("MotorStateParser"), "解析失败: %s", item.c_str());
+                }
+            }
+            return values;
+        }
+
+        void handleIncomingData(const std::string& data) {
+            buffer_ += data;  // 追加到缓存
+    
+            size_t endPos;
+            while ((endPos = buffer_.find(']')) != std::string::npos) {
+                std::string packet = buffer_.substr(0, endPos + 1);
+                buffer_.erase(0, endPos + 1);
+    
+                if (packet.rfind("Position:", 0) == 0) {
+                    parsedData_["Position"] = parseNumbers(packet);
+                } else if (packet.rfind("Torque:", 0) == 0) {
+                    parsedData_["Torque"] = parseNumbers(packet);
+                } else {
+                    RCLCPP_WARN(this->get_logger(), "未知数据包: %s", packet.c_str());
+                }
+            }
+            publishData();
         }
 
         std::string uint8ToHexString(const uint8_t arr[], size_t length) {
