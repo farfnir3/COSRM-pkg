@@ -32,7 +32,8 @@ class MotorAngleSet : public rclcpp::Node {
                 "single_module_set", std::bind(&MotorAngleSet::callback_set_module, this, std::placeholders::_1, std::placeholders::_2));
                 
             motor_state_pub_ = this->create_publisher<MotorState>("motor_state", 10);
-                
+
+            // === 串口初始化 ===    
             ros_ser.setPort("/dev/ttyUSB0");
             ros_ser.setBaudrate(115200);
             serial::Timeout to =serial::Timeout::simpleTimeout(1000);
@@ -53,27 +54,38 @@ class MotorAngleSet : public rclcpp::Node {
                 RCLCPP_ERROR(this->get_logger(),"Serial port is not open!!!");
                 rclcpp::shutdown();
             }
+
+            // === 超时清理定时器初始化 ===
+            timeout_ms_ = 500;  // 半秒未补齐则清理缓存
+            last_receive_time_ = this->now();
+            timeout_timer_ = this->create_wall_timer(
+                std::chrono::milliseconds(100),
+                std::bind(&MotorAngleSet::checkTimeout, this));
+
+            RCLCPP_INFO(this->get_logger(),
+                        "MotorAngleSet node initialized with timeout %d ms",
+                        timeout_ms_);
         }
 
-        u_int8_t checksum_cal(u_int8_t buf[10], size_t len){
-            uint8_t checksum = 0;
-            for(size_t i = 0; i < len; i++){
-                checksum += buf[i];
-            }
-            checksum = (~checksum & 0xff);
-            return checksum;
-        }
 
     private:
+        // ===== ROS接口初始化 =====
         rclcpp::Service<MotorAngles>::SharedPtr motor_angle_set_;
         rclcpp::Service<SingleModule>::SharedPtr single_module_set_;
         rclcpp::Publisher<MotorState>::SharedPtr motor_state_pub_;
 
-        size_t motor_count = 8;    //电机数量
-
+        // ===== 数据处理参数初始化 =====
+        size_t motor_count = 8;    //电机数量（关节数*2）
         std::string buffer_;
         std::unordered_map<std::string, std::vector<int>> parsedData_;
 
+        // ===== 超时控制参数初始化 =====
+        rclcpp::Time last_receive_time_;
+        rclcpp::TimerBase::SharedPtr timeout_timer_;
+        int timeout_ms_;
+
+        // ===== 电机控制程序 =====
+        // 全电机控制
         void callback_set_angles(const std::shared_ptr<MotorAngles::Request> req, std::shared_ptr<MotorAngles::Response> rep) {
             size_t counts = std::size(req->motor_angles);
             std::cout<<"size of request is "<<counts<<std::endl;
@@ -109,6 +121,7 @@ class MotorAngleSet : public rclcpp::Node {
             ros_ser.write(buffer, (2*counts)+2);
         }
 
+        //单模块控制
         void callback_set_module(const std::shared_ptr<SingleModule::Request> req, std::shared_ptr<SingleModule::Response> rep) {
             size_t counts = std::size(req->motor_angles);
             std::cout<<"size of request is "<<counts<<std::endl;
@@ -147,6 +160,7 @@ class MotorAngleSet : public rclcpp::Node {
             ros_ser.write(buffer, 7);
         }
 
+        //电机参数topic输出
         void publishData() {
             auto msg = MotorState();
     
@@ -163,6 +177,8 @@ class MotorAngleSet : public rclcpp::Node {
                         msg.position.size(), msg.torque.size());
         }
 
+        // ===== 串口数据读取程序 =====
+        //串口回调
         void readLoop() {
             while (rclcpp::ok()) {
                 try {
@@ -181,6 +197,22 @@ class MotorAngleSet : public rclcpp::Node {
             }
         }
 
+        //超时处理
+        void checkTimeout() {
+            if (!buffer_.empty()) {
+                auto now = this->now();
+                auto diff = (now - last_receive_time_).seconds() * 1000.0; // 毫秒
+    
+                if (diff > timeout_ms_) {
+                    RCLCPP_WARN(this->get_logger(),
+                                "Buffer timeout (%.0f ms) — clearing incomplete data: %s",
+                                diff, buffer_.c_str());
+                    buffer_.clear();
+                }
+            }
+        }    
+
+        //数据解析
         std::vector<int> parseNumbers(const std::string& input) {
             std::vector<int> values;
             size_t start = input.find('[');
@@ -204,6 +236,7 @@ class MotorAngleSet : public rclcpp::Node {
         }
 
         void handleIncomingData(const std::string& data) {
+            last_receive_time_ = this->now(); // 更新最后接收时间
             buffer_ += data;  // 追加到缓存
     
             size_t endPos;
@@ -220,6 +253,16 @@ class MotorAngleSet : public rclcpp::Node {
                 }
             }
             publishData();
+        }
+
+        // ===== 工具函数 =====
+        u_int8_t checksum_cal(u_int8_t buf[10], size_t len){
+            uint8_t checksum = 0;
+            for(size_t i = 0; i < len; i++){
+                checksum += buf[i];
+            }
+            checksum = (~checksum & 0xff);
+            return checksum;
         }
 
         std::string uint8ToHexString(const uint8_t arr[], size_t length) {
