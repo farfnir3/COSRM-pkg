@@ -26,12 +26,15 @@ class MotorAngleSet : public rclcpp::Node {
     public:
         MotorAngleSet() : Node("motor_angle") {
             motor_angle_set_ = this->create_service<MotorAngles>(
-                "motor_angle_set", std::bind(&MotorAngleSet::callback_set_angles, this, std::placeholders::_1, std::placeholders::_2));
+                "/motor_angle_set", std::bind(&MotorAngleSet::callback_set_angles, this, std::placeholders::_1, std::placeholders::_2));
 
             single_module_set_ = this->create_service<SingleModule>(
-                "single_module_set", std::bind(&MotorAngleSet::callback_set_module, this, std::placeholders::_1, std::placeholders::_2));
+                "/single_module_set", std::bind(&MotorAngleSet::callback_set_module, this, std::placeholders::_1, std::placeholders::_2));
                 
             motor_state_pub_ = this->create_publisher<MotorState>("motor_state", 10);
+            
+            keyboard_input_sub_ = this->create_subscription<std_msgs::msg::String>(
+                "/key_input", 10, std::bind(&MotorAngleSet::keyboard_input_callback, this, std::placeholders::_1));
 
             // === 串口初始化 ===    
             ros_ser.setPort("/dev/ttyUSB0");
@@ -73,6 +76,7 @@ class MotorAngleSet : public rclcpp::Node {
         rclcpp::Service<MotorAngles>::SharedPtr motor_angle_set_;
         rclcpp::Service<SingleModule>::SharedPtr single_module_set_;
         rclcpp::Publisher<MotorState>::SharedPtr motor_state_pub_;
+        rclcpp::Subscription<std_msgs::msg::String>::SharedPtr keyboard_input_sub_;
 
         // ===== 数据处理参数初始化 =====
         size_t motor_count = 8;    //电机数量（关节数*2）
@@ -253,6 +257,22 @@ class MotorAngleSet : public rclcpp::Node {
                 }
             }
             publishData();
+        }
+
+        // ===== 键盘控制 =====
+        void keyboard_input_callback(const std_msgs::msg::String::SharedPtr msg) {
+            RCLCPP_INFO(this->get_logger(), "Received key: '%s'", msg->data.c_str());
+
+            // 键值识别
+            if (msg->data == "t") {
+                RCLCPP_INFO(this->get_logger(), "Keyboard input test---OK!");
+            } else if (msg->data == "s") { //所有电机断电
+                uint8_t buffer[10] = {0};
+                buffer[0] = 0xff;
+                buffer[1] = 0x08;
+                ros_ser.write(buffer, 2);
+                RCLCPP_INFO(this->get_logger(), "Shut down all motors. ");
+            } 
         }
 
         // ===== 工具函数 =====
