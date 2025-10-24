@@ -36,6 +36,7 @@ class MotorAngleSet : public rclcpp::Node {
             keyboard_input_sub_ = this->create_subscription<std_msgs::msg::String>(
                 "/key_input", 10, std::bind(&MotorAngleSet::keyboard_input_callback, this, std::placeholders::_1));
 
+
             // === 串口初始化 ===    
             ros_ser.setPort("/dev/ttyUSB0");
             ros_ser.setBaudrate(115200);
@@ -59,15 +60,15 @@ class MotorAngleSet : public rclcpp::Node {
             }
 
             // === 超时清理定时器初始化 ===
-            timeout_ms_ = 500;  // 半秒未补齐则清理缓存
+            timeout_ms_ = 800;  
             last_receive_time_ = this->now();
             timeout_timer_ = this->create_wall_timer(
                 std::chrono::milliseconds(100),
                 std::bind(&MotorAngleSet::checkTimeout, this));
 
-            RCLCPP_INFO(this->get_logger(),
-                        "MotorAngleSet node initialized with timeout %d ms",
-                        timeout_ms_);
+            // RCLCPP_INFO(this->get_logger(),
+            //             "MotorAngleSet node initialized with timeout %d ms",
+            //             timeout_ms_);
         }
 
 
@@ -79,7 +80,7 @@ class MotorAngleSet : public rclcpp::Node {
         rclcpp::Subscription<std_msgs::msg::String>::SharedPtr keyboard_input_sub_;
 
         // ===== 数据处理参数初始化 =====
-        size_t motor_count = 8;    //电机数量（关节数*2）
+        size_t motor_count = 2;    //电机数量（关节数*2）
         std::string buffer_;
         std::unordered_map<std::string, std::vector<int>> parsedData_;
 
@@ -197,7 +198,7 @@ class MotorAngleSet : public rclcpp::Node {
                 } catch (serial::SerialException& e) {
                     RCLCPP_ERROR(this->get_logger(), e.what());
                 }
-                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
         }
 
@@ -208,9 +209,9 @@ class MotorAngleSet : public rclcpp::Node {
                 auto diff = (now - last_receive_time_).seconds() * 1000.0; // 毫秒
     
                 if (diff > timeout_ms_) {
-                    RCLCPP_WARN(this->get_logger(),
-                                "Buffer timeout (%.0f ms) — clearing incomplete data: %s",
-                                diff, buffer_.c_str());
+                    // RCLCPP_WARN(this->get_logger(),
+                    //             "Buffer timeout (%.0f ms) — clearing incomplete data: %s",
+                    //             diff, buffer_.c_str());
                     buffer_.clear();
                 }
             }
@@ -248,13 +249,30 @@ class MotorAngleSet : public rclcpp::Node {
                 std::string packet = buffer_.substr(0, endPos + 1);
                 buffer_.erase(0, endPos + 1);
     
-                if (packet.rfind("Position:", 0) == 0) {
-                    parsedData_["Position"] = parseNumbers(packet);
-                } else if (packet.rfind("Torque:", 0) == 0) {
-                    parsedData_["Torque"] = parseNumbers(packet);
-                } else {
-                    RCLCPP_WARN(this->get_logger(), "未知数据包: %s", packet.c_str());
+                size_t posStart = packet.find("Position:");
+                size_t torqueStart = packet.find("Torque:");
+
+                if (posStart != std::string::npos) {
+                    size_t start = packet.find("[",posStart);
+                    size_t end = packet.find("]", start);
+                    if (start != std::string::npos && end != std::string::npos) {
+                        std::string posData = packet.substr(posStart, end - posStart + 1);
+                        parsedData_["Position"] = parseNumbers(posData);
+                    }
                 }
+
+                if (torqueStart != std::string::npos) {
+                    size_t start = packet.find("[", torqueStart);
+                    size_t end = packet.find("]", start);
+                    if (start != std::string::npos && end != std::string::npos) {
+                        std::string torqueData = packet.substr(torqueStart, end - torqueStart + 1);
+                        parsedData_["Torque"] = parseNumbers(torqueData);
+                    }
+                }
+
+                // if (posStart == std::string::npos && torqueStart == std::string::npos) {
+                //     RCLCPP_WARN(this->get_logger(), "未知数据包： %s", packet.c_str());
+                // }
             }
             publishData();
         }
@@ -269,11 +287,14 @@ class MotorAngleSet : public rclcpp::Node {
             } else if (msg->data == "s") { //所有电机断电
                 uint8_t buffer[10] = {0};
                 buffer[0] = 0xff;
-                buffer[1] = 0x08;
+                buffer[1] = 0xff;
                 ros_ser.write(buffer, 2);
                 RCLCPP_INFO(this->get_logger(), "Shut down all motors. ");
-            } 
+            } else if (msg->data == "1") {
+
+            }
         }
+
 
         // ===== 工具函数 =====
         u_int8_t checksum_cal(u_int8_t buf[10], size_t len){

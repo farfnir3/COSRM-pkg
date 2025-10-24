@@ -1,0 +1,24 @@
+#start point
+ros2 service call /motor_angle_set motor_angle/srv/MotorAngle "{motor_angles:[3250, 3500, 3050, 3700, 3700, 3075, 3450, 3300]}"
+[3250, 3500, 3050, 3700, 3700, 3075, 3450, 3300]
+
+#point1
+ros2 service call /motor_angle_set motor_angle/srv/MotorAngle "{motor_angles:[1900, 4900, 1700, 5060, 3200, 3560, 3880, 2900]}"
+[1900, 4900, 1700, 5060, 3200, 3560, 3880, 2900]
+
+#point2
+ros2 service call /motor_angle_set motor_angle/srv/MotorAngle "{motor_angles:[1900, 4900, 2200, 4560, 4000, 4700, 3880, 2900]}"
+[1900, 4900, 2200, 4560, 4000, 4700, 3880, 2900]
+
+#point3
+ros2 service call /single_module_set motor_angle/srv/SingleModule "{module_id: 5, motor_angles:[100,200]}"
+ros2 service call /single_module_set motor_angle/srv/SingleModule "{module_id: 4, motor_angles:[4500,4100]}"
+ros2 service call /single_module_set motor_angle/srv/SingleModule "{module_id: 5, motor_angles:[100,100]}"
+[5] [100,200]
+[4] [4500, 4100]
+[5] [100,100]
+
+#point back
+ros2 service call /motor_angle_set motor_angle/srv/MotorAngle "{motor_angles:[1900, 4900, 1700, 5060, 3200, 3560, 3880, 2900]}"
+
+ros2 service call /motor_angle_set motor_angle/srv/MotorAngle "{motor_angles:[3250, 3500, 3050, 3700, 3700, 3075, 3450, 3300]}"
