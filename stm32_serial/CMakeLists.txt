@@ -14,12 +14,34 @@ find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(message_filters REQUIRED)
+find_package(yaml-cpp REQUIRED)
 find_package(serial REQUIRED)
 find_package(motor_angle REQUIRED)
 
 add_executable(motor_angle_set src/motor_angle_set.cpp)
-ament_target_dependencies(motor_angle_set rclcpp message_filters serial motor_angle std_msgs)
+ament_target_dependencies(
+  motor_angle_set
+  rclcpp
+  message_filters
+  yaml-cpp
+  serial
+  motor_angle
+  std_msgs
+)
 
+add_executable(exp_loop src/exp_loop.cpp)
+ament_target_dependencies(
+  exp_loop
+  rclcpp
+  message_filters
+  yaml-cpp
+  serial
+  motor_angle
+  std_msgs
+)
+
+  target_link_libraries(motor_angle_set yaml-cpp)
+  target_link_libraries(exp_loop yaml-cpp)
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
@@ -34,7 +56,9 @@ if(BUILD_TESTING)
 endif()
 
 install(TARGETS
-motor_angle_set
-DESTINATION lib/${PROJECT_NAME})
+  motor_angle_set
+  exp_loop
+  DESTINATION lib/${PROJECT_NAME}
+)
 
 ament_package()

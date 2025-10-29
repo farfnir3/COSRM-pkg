@@ -1,0 +1,5 @@
+# 串口和电机配置
+port_name: "/dev/ttyUSB0"
+baud_rate: 115200
+timeout_ms: 1000
+motor_count: 4

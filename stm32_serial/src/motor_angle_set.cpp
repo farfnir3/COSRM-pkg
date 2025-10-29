@@ -6,12 +6,15 @@
 #include <sstream>
 #include <iostream>
 #include <unordered_map>
+#include <thread>
+#include <chrono>
 
 #include "serial/serial.h"
 #include "rclcpp/rclcpp.hpp"
 #include "message_filters/subscriber.h"
 #include "message_filters/time_synchronizer.h"
 #include "std_msgs/msg/string.hpp"
+#include "yaml-cpp/yaml.h"
 #include "motor_angle/srv/motor_angle.hpp"
 #include "motor_angle/srv/single_module.hpp"
 #include "motor_angle/msg/motor_state.hpp"
@@ -36,39 +39,58 @@ class MotorAngleSet : public rclcpp::Node {
             keyboard_input_sub_ = this->create_subscription<std_msgs::msg::String>(
                 "/key_input", 10, std::bind(&MotorAngleSet::keyboard_input_callback, this, std::placeholders::_1));
 
+            motor_angle_cli_ = this->create_client<MotorAngles>("/motor_angle_set");
 
-            // === 串口初始化 ===    
-            ros_ser.setPort("/dev/ttyUSB0");
-            ros_ser.setBaudrate(115200);
-            serial::Timeout to =serial::Timeout::simpleTimeout(1000);
-            ros_ser.setTimeout(to);
+            // === 读取配置文件 === //
+            std::string config_path = this->declare_parameter<std::string>(
+                "config_file", "src/stm32_serial/config/config.yaml");
+            RCLCPP_INFO(this->get_logger(), "Loading configuration from: %s", config_path.c_str());
+    
             try {
-                ros_ser.open();
-            } 
-            catch (serial::IOException& err) {
-                RCLCPP_ERROR(this->get_logger(), "Open serial failed!!");
+                YAML::Node config = YAML::LoadFile(config_path);
+    
+                // 检查并读取字段
+                if (!config["port_name"] || !config["baud_rate"] ||
+                    !config["timeout_ms"] || !config["motor_count"])
+                {
+                    RCLCPP_ERROR(this->get_logger(), "Missing required fields in config file!");
+                    return;
+                }
+    
+                port_name_ = config["port_name"].as<std::string>();
+                baud_rate_ = config["baud_rate"].as<int>();
+                timeout_ms_ = config["timeout_ms"].as<int>();
+                motor_count_ = config["motor_count"].as<size_t>();
+    
+                RCLCPP_INFO(this->get_logger(), "= Motor Angle Node Configuration =");
+                RCLCPP_INFO(this->get_logger(), "Port Name   : %s", port_name_.c_str());
+                RCLCPP_INFO(this->get_logger(), "Baud Rate   : %d", baud_rate_);
+                RCLCPP_INFO(this->get_logger(), "Timeout (ms): %d", timeout_ms_);
+                RCLCPP_INFO(this->get_logger(), "Motor Count : %ld", motor_count_);
+                RCLCPP_INFO(this->get_logger(), "==================================");
+    
+                // === 串口初始化 ===    
+                if (initSerial(port_name_, baud_rate_, timeout_ms_)) {
+                    RCLCPP_INFO(this->get_logger(), "Serial initialized successfully.");
+                } else {
+                    RCLCPP_ERROR(this->get_logger(), "Serial initialization failed!");
+                    rclcpp::shutdown();
+                }
+
+            } catch (const YAML::BadFile &e) {
+                RCLCPP_ERROR(this->get_logger(), "Failed to load config file: %s", e.what());
+                rclcpp::shutdown();
+            } catch (const YAML::Exception &e) {
+                RCLCPP_ERROR(this->get_logger(), "YAML parsing error: %s", e.what());
                 rclcpp::shutdown();
             }
-            RCLCPP_INFO(this->get_logger(),"Check serial port ttyUSB0");
-            if (ros_ser.isOpen()) {
-                RCLCPP_INFO(this->get_logger(),"Serial is opened");
-                std::thread([this]() { this->readLoop(); }).detach();
-            }
-            else {
-                RCLCPP_ERROR(this->get_logger(),"Serial port is not open!!!");
-                rclcpp::shutdown();
-            }
+
 
             // === 超时清理定时器初始化 ===
-            timeout_ms_ = 800;  
             last_receive_time_ = this->now();
             timeout_timer_ = this->create_wall_timer(
                 std::chrono::milliseconds(100),
                 std::bind(&MotorAngleSet::checkTimeout, this));
-
-            // RCLCPP_INFO(this->get_logger(),
-            //             "MotorAngleSet node initialized with timeout %d ms",
-            //             timeout_ms_);
         }
 
 
@@ -78,23 +100,27 @@ class MotorAngleSet : public rclcpp::Node {
         rclcpp::Service<SingleModule>::SharedPtr single_module_set_;
         rclcpp::Publisher<MotorState>::SharedPtr motor_state_pub_;
         rclcpp::Subscription<std_msgs::msg::String>::SharedPtr keyboard_input_sub_;
+        rclcpp::Client<MotorAngles>::SharedPtr motor_angle_cli_;
 
         // ===== 数据处理参数初始化 =====
-        size_t motor_count = 2;    //电机数量（关节数*2）
+        std::string port_name_;
+        int baud_rate_;
+        int timeout_ms_;
+        size_t motor_count_;
+
         std::string buffer_;
         std::unordered_map<std::string, std::vector<int>> parsedData_;
 
         // ===== 超时控制参数初始化 =====
         rclcpp::Time last_receive_time_;
         rclcpp::TimerBase::SharedPtr timeout_timer_;
-        int timeout_ms_;
 
         // ===== 电机控制程序 =====
         // 全电机控制
         void callback_set_angles(const std::shared_ptr<MotorAngles::Request> req, std::shared_ptr<MotorAngles::Response> rep) {
             size_t counts = std::size(req->motor_angles);
             std::cout<<"size of request is "<<counts<<std::endl;
-            if (counts != motor_count){
+            if (counts != motor_count_){
                 RCLCPP_WARN(this->get_logger(), "Wrong motor counts, check again!");
                 return;
             }
@@ -108,7 +134,6 @@ class MotorAngleSet : public rclcpp::Node {
             for(size_t i = 0; i < counts; i++) {
                 if(req->motor_angles[i] < 0 || req->motor_angles[i] > 10000) {
                     RCLCPP_WARN(this->get_logger(), "Wrong angle input: %zu", i+1);
-                    //std::cout<<"wrong angle: "<< i+1 <<std::endl;
                     return;
                 }
 
@@ -122,11 +147,10 @@ class MotorAngleSet : public rclcpp::Node {
 
             std::string telegram_ = uint8ToHexString(buffer, (2*counts)+2);
             RCLCPP_INFO(this->get_logger(), "The telegram is %s", telegram_.c_str());
-            //std::cout<<"The telegram is "<<telegram_<<std::endl;
             ros_ser.write(buffer, (2*counts)+2);
         }
 
-        //单模块控制
+        // 单模块控制
         void callback_set_module(const std::shared_ptr<SingleModule::Request> req, std::shared_ptr<SingleModule::Response> rep) {
             size_t counts = std::size(req->motor_angles);
             std::cout<<"size of request is "<<counts<<std::endl;
@@ -165,7 +189,7 @@ class MotorAngleSet : public rclcpp::Node {
             ros_ser.write(buffer, 7);
         }
 
-        //电机参数topic输出
+        // 电机参数topic输出
         void publishData() {
             auto msg = MotorState();
     
@@ -183,7 +207,34 @@ class MotorAngleSet : public rclcpp::Node {
         }
 
         // ===== 串口数据读取程序 =====
-        //串口回调
+        // 串口初始化
+        bool initSerial(const std::string &port, int baud, int timeout_ms)
+        {
+            ros_ser.setPort(port);
+            ros_ser.setBaudrate(baud);
+            serial::Timeout to = serial::Timeout::simpleTimeout(timeout_ms);
+            ros_ser.setTimeout(to);
+
+            try {
+                ros_ser.open();
+            } catch (serial::IOException &err) {
+                RCLCPP_ERROR(this->get_logger(), "Open serial failed: %s", err.what());
+                return false;
+            }
+
+            RCLCPP_INFO(this->get_logger(), "Checking serial port: %s", port.c_str());
+            if (ros_ser.isOpen()) {
+                RCLCPP_INFO(this->get_logger(), "Serial port opened successfully.");
+                // 启动读取线程
+                std::thread([this]() { this->readLoop(); }).detach();
+                return true;
+            } else {
+                RCLCPP_ERROR(this->get_logger(), "Serial port is not open!");
+                return false;
+            }
+        }
+
+        // 串口回调
         void readLoop() {
             while (rclcpp::ok()) {
                 try {
@@ -202,7 +253,7 @@ class MotorAngleSet : public rclcpp::Node {
             }
         }
 
-        //超时处理
+        // 超时处理
         void checkTimeout() {
             if (!buffer_.empty()) {
                 auto now = this->now();
@@ -217,7 +268,7 @@ class MotorAngleSet : public rclcpp::Node {
             }
         }    
 
-        //数据解析
+        // 数据解析
         std::vector<int> parseNumbers(const std::string& input) {
             std::vector<int> values;
             size_t start = input.find('[');
@@ -290,14 +341,12 @@ class MotorAngleSet : public rclcpp::Node {
                 buffer[1] = 0xff;
                 ros_ser.write(buffer, 2);
                 RCLCPP_INFO(this->get_logger(), "Shut down all motors. ");
-            } else if (msg->data == "1") {
-
             }
         }
 
-
         // ===== 工具函数 =====
-        u_int8_t checksum_cal(u_int8_t buf[10], size_t len){
+
+        u_int8_t checksum_cal(u_int8_t buf[10], size_t len){ //校验位计算
             uint8_t checksum = 0;
             for(size_t i = 0; i < len; i++){
                 checksum += buf[i];
@@ -306,7 +355,7 @@ class MotorAngleSet : public rclcpp::Node {
             return checksum;
         }
 
-        std::string uint8ToHexString(const uint8_t arr[], size_t length) {
+        std::string uint8ToHexString(const uint8_t arr[], size_t length) { //进制转换
             std::stringstream ss;
             ss << std::hex << std::setfill('0');
             for (size_t i = 0; i < length; ++i) {
