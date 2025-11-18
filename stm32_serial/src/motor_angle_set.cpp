@@ -110,6 +110,7 @@ class MotorAngleSet : public rclcpp::Node {
 
         std::string buffer_;
         std::unordered_map<std::string, std::vector<int>> parsedData_;
+        size_t public_times = 0;
 
         // ===== 超时控制参数初始化 =====
         rclcpp::Time last_receive_time_;
@@ -201,9 +202,9 @@ class MotorAngleSet : public rclcpp::Node {
             }
     
             motor_state_pub_->publish(msg);
-            RCLCPP_INFO(this->get_logger(),
-                        "MotorState: Position=%zu Torque=%zu",
-                        msg.position.size(), msg.torque.size());
+            // RCLCPP_INFO(this->get_logger(),
+            //             "MotorState: Position=%zu Torque=%zu",
+            //             msg.position.size(), msg.torque.size());
         }
 
         // ===== 串口数据读取程序 =====
@@ -240,8 +241,12 @@ class MotorAngleSet : public rclcpp::Node {
                 try {
                     std::string data = ros_ser.read(ros_ser.available());
                     if(data != "") {
-                    RCLCPP_INFO(this->get_logger(), "Received: \n%s", data.c_str());
-                    handleIncomingData(data);
+                        public_times++;
+                        if(public_times >= 3){
+                            RCLCPP_INFO(this->get_logger(), "Received: \n%s", data.c_str());
+                            public_times = 0;
+                        }
+                        handleIncomingData(data);
                     }
                 } catch (serial::PortNotOpenedException& e) {
                     RCLCPP_ERROR(this->get_logger(), "Port not open");
@@ -326,6 +331,7 @@ class MotorAngleSet : public rclcpp::Node {
                 // }
             }
             publishData();
+
         }
 
         // ===== 键盘控制 =====
