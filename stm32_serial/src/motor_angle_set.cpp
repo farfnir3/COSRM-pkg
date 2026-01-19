@@ -51,7 +51,8 @@ class MotorAngleSet : public rclcpp::Node {
     
                 // 检查并读取字段
                 if (!config["port_name"] || !config["baud_rate"] ||
-                    !config["timeout_ms"] || !config["motor_count"])
+                    !config["timeout_ms"] || !config["motor_count"] || 
+                    !config["port_interrupt_times"])
                 {
                     RCLCPP_ERROR(this->get_logger(), "Missing required fields in config file!");
                     return;
@@ -61,12 +62,14 @@ class MotorAngleSet : public rclcpp::Node {
                 baud_rate_ = config["baud_rate"].as<int>();
                 timeout_ms_ = config["timeout_ms"].as<int>();
                 motor_count_ = config["motor_count"].as<size_t>();
+                port_interrupt_times_ = config["port_interrupt_times"].as<size_t>();
     
                 RCLCPP_INFO(this->get_logger(), "= Motor Angle Node Configuration =");
                 RCLCPP_INFO(this->get_logger(), "Port Name   : %s", port_name_.c_str());
                 RCLCPP_INFO(this->get_logger(), "Baud Rate   : %d", baud_rate_);
                 RCLCPP_INFO(this->get_logger(), "Timeout (ms): %d", timeout_ms_);
                 RCLCPP_INFO(this->get_logger(), "Motor Count : %ld", motor_count_);
+                RCLCPP_INFO(this->get_logger(), "Inter times : %ld", port_interrupt_times_);
                 RCLCPP_INFO(this->get_logger(), "==================================");
     
                 // === 串口初始化 ===    
@@ -107,6 +110,7 @@ class MotorAngleSet : public rclcpp::Node {
         int baud_rate_;
         int timeout_ms_;
         size_t motor_count_;
+        size_t port_interrupt_times_;
 
         std::string buffer_;
         std::unordered_map<std::string, std::vector<int>> parsedData_;
@@ -242,7 +246,7 @@ class MotorAngleSet : public rclcpp::Node {
                     std::string data = ros_ser.read(ros_ser.available());
                     if(data != "") {
                         public_times++;
-                        if(public_times >= 3){
+                        if(public_times >= port_interrupt_times_){
                             RCLCPP_INFO(this->get_logger(), "Received: \n%s", data.c_str());
                             public_times = 0;
                         }
