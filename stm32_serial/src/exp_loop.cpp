@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include <thread>
 #include <chrono>
+#include <atomic>
 
 #include "rclcpp/rclcpp.hpp"
 #include "message_filters/subscriber.h"
@@ -71,6 +72,8 @@ class ExperimentLoop : public rclcpp::Node
         int baud_rate_;
         int timeout_ms_;
         size_t motor_count_;
+        std::atomic<bool> stop_flag_{false};
+
 
 
         void keyboard_input_callback(const std_msgs::msg::String::SharedPtr msg) {
@@ -80,7 +83,11 @@ class ExperimentLoop : public rclcpp::Node
             if (msg->data == "t") {
                 RCLCPP_INFO(this->get_logger(), "Keyboard input test---OK!");
             } else if (msg->data == "l") { // 实验程序键盘接口
+                stop_flag_ = false;
                 exp_loop();
+            } else if (msg->data == "p") {   // 停止键
+                stop_flag_ = true;
+                RCLCPP_WARN(this->get_logger(), "Experiment stopped by user!");
             }
         }
 
@@ -96,7 +103,10 @@ class ExperimentLoop : public rclcpp::Node
                 }
 
                 int time_interval = config["experiment"]["time_interval"].as<int>();
+                int repeat_times  = config["experiment"]["repeat_times"].as<int>(1);
+
                 RCLCPP_INFO(this->get_logger(), "Time interval: %d", time_interval);
+                RCLCPP_INFO(this->get_logger(), "Repeat times : %d", repeat_times);
 
                 auto angles = config["experiment"]["motor_angles"];
                 if (!angles || !angles.IsSequence())
@@ -105,26 +115,35 @@ class ExperimentLoop : public rclcpp::Node
                     return;
                 }
 
-                for (const auto &row : angles)
-                {
-                    std::vector<int16_t> angle_values;
-                    for (const auto &value : row)
+                for (int r = 0; r < repeat_times; r++) {
+                    RCLCPP_INFO(this->get_logger(), "==== Round %d/%d ====", r+1, repeat_times);
+
+                    for (const auto &row : angles)
                     {
-                        angle_values.push_back(value.as<int16_t>()); // 读取数据填充进angle_values
+                        if (stop_flag_) {
+                            RCLCPP_WARN(this->get_logger(), "Experiment interrupted!");
+                            return;
+                        }
+
+                        std::vector<int16_t> angle_values;
+                        for (const auto &value : row)
+                        {
+                            angle_values.push_back(value.as<int16_t>()); // 读取数据填充进angle_values
+                        }
+                        auto request = std::make_shared<MotorAngles::Request>();
+                        request->motor_angles = angle_values;
+                        auto future = motor_angle_cli_->async_send_request(
+                            request,
+                            [this](rclcpp::Client<MotorAngles>::SharedFuture future_response) {
+                                auto response = future_response.get();
+                                RCLCPP_INFO(this->get_logger(), "Service response: %d", response->sum);
+                            });
+                        for(size_t i = 0; i < motor_count_; i++) {
+                            RCLCPP_INFO(this->get_logger(), "Set motor %zu angle: %d", i+1, angle_values[i]);
+                        }
+                        
+                        std::this_thread::sleep_for(std::chrono::milliseconds(time_interval));
                     }
-                    auto request = std::make_shared<MotorAngles::Request>();
-                    request->motor_angles = angle_values;
-                    auto future = motor_angle_cli_->async_send_request(
-                        request,
-                        [this](rclcpp::Client<MotorAngles>::SharedFuture future_response) {
-                            auto response = future_response.get();
-                            RCLCPP_INFO(this->get_logger(), "Service response: %d", response->sum);
-                        });
-                    for(size_t i = 0; i < motor_count_; i++) {
-                        RCLCPP_INFO(this->get_logger(), "Set motor %zu angle: %d", i+1, angle_values[i]);
-                    }
-                    
-                    std::this_thread::sleep_for(std::chrono::milliseconds(time_interval));
                 }
             }
             catch (const YAML::Exception &e)
