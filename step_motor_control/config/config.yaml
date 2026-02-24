@@ -1,5 +1,5 @@
 # 串口和电机配置
-port_name: "/dev/ttyUSB0"
+port_name: "/dev/ttyXRUSB0"
 baud_rate: 115200
-motor_vel: 200
+motor_vel: 60   #rpm
 timeout_ms: 1000

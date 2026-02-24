@@ -3,7 +3,7 @@
     PR寄存器0-2
     PR0：用于位置控制
     PR1：用于速度控制
-    PR2：保留
+    PR2：用于速度控制
 */
 #include <functional>
 #include <memory>
@@ -21,15 +21,15 @@ using namespace std::chrono_literals;
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "yaml-cpp/yaml.h"
-#include "motor_angle/srv/step_motor.hpp"
-using StepMotor = motor_angle::srv::StepMotor;
+// #include "motor_angle/srv/step_motor.hpp"
+// using StepMotor = motor_angle::srv::StepMotor;
 
 serial::Serial step_ser_;
 class StepMotorControl : public rclcpp::Node {
     public:
         StepMotorControl() : Node("step_motor") {
-            step_motor_set_ = this->create_service<StepMotor>(
-                "/motor_angle_set", std::bind(&StepMotorControl::callback_set_step, this, std::placeholders::_1, std::placeholders::_2));
+            // step_motor_set_ = this->create_service<StepMotor>(
+            //     "/step_motor_set", std::bind(&StepMotorControl::callback_set_step, this, std::placeholders::_1, std::placeholders::_2));
 
             keyboard_input_sub_ = this->create_subscription<std_msgs::msg::String>(
                 "/key_input", 10, std::bind(&StepMotorControl::keyboard_input_callback, this, std::placeholders::_1));
@@ -52,13 +52,13 @@ class StepMotorControl : public rclcpp::Node {
     
                 port_name_ = config["port_name"].as<std::string>();
                 baud_rate_ = config["baud_rate"].as<int>();
-                motor_vel_ = config["motor_vel"].as<int>();
+                motor_vel_ = config["motor_vel"].as<uint16_t>();
                 timeout_ms_ = config["timeout_ms"].as<int>();
     
                 RCLCPP_INFO(this->get_logger(), "= Motor Angle Node Configuration =");
                 RCLCPP_INFO(this->get_logger(), "Port Name   : %s", port_name_.c_str());
                 RCLCPP_INFO(this->get_logger(), "Baud Rate   : %d", baud_rate_);
-                RCLCPP_INFO(this->get_logger(), "Motor Vel   : %d", motor_vel_);
+                RCLCPP_INFO(this->get_logger(), "Motor Vel   : %d rpm", motor_vel_);
                 RCLCPP_INFO(this->get_logger(), "Timeout (ms): %d", timeout_ms_);
                 RCLCPP_INFO(this->get_logger(), "==================================");
     
@@ -77,7 +77,7 @@ class StepMotorControl : public rclcpp::Node {
         }
 
     private:
-        rclcpp::Service<StepMotor>::SharedPtr step_motor_set_;
+        // rclcpp::Service<StepMotor>::SharedPtr step_motor_set_;
         rclcpp::Subscription<std_msgs::msg::String>::SharedPtr keyboard_input_sub_;
 
         std::string port_name_;
@@ -86,15 +86,15 @@ class StepMotorControl : public rclcpp::Node {
         int timeout_ms_;
 
         // ===== 回调函数 =====
-        void callback_set_step(const std::shared_ptr<StepMotor::Request> req, std::shared_ptr<StepMotor::Response> rep) {
-            //coding
+        // void callback_set_step(const std::shared_ptr<StepMotor::Request> req, std::shared_ptr<StepMotor::Response> rep) {
+        //     //coding
             
-            /* 单寄存器写入操作：（电机号，寄存器地址，写入值） */
-            write_single_register(0x01, 0x6201, ); // PR0 位置high
-            std::this_thread::sleep_for(50ms);
-            write_single_register(0x01, 0x6202, ); // PR0 位置low
-            std::this_thread::sleep_for(50ms);
-        }
+        //     /* 单寄存器写入操作：（电机号，寄存器地址，写入值） */
+        //     // write_single_register(0x01, 0x6201, ); // PR0 位置high
+        //     // std::this_thread::sleep_for(50ms);
+        //     // write_single_register(0x01, 0x6202, ); // PR0 位置low
+        //     // std::this_thread::sleep_for(50ms);
+        // }
 
         void keyboard_input_callback(const std_msgs::msg::String::SharedPtr msg) {
             //coding
@@ -102,12 +102,14 @@ class StepMotorControl : public rclcpp::Node {
             if (msg->data == "t") {
                 RCLCPP_INFO(this->get_logger(), "Keyboard input test---OK!");
             } else if (msg->data == "LEFT") {   //逆时针
-                RCLCPP_INFO(this->get_logger(), "Rotate counterclockwise.");
+                RCLCPP_INFO(this->get_logger(), "==Rotate counterclockwise==");
+                PR1_action();
             } else if (msg->data == "RIGHT") {  //顺时针
-                RCLCPP_INFO(this->get_logger(), "Rotate clockwise.");
+                RCLCPP_INFO(this->get_logger(), "==Rotate clockwise==");
+                PR2_action();
             } else if (msg->data == "DOWN") {   //停止电机旋转
+                RCLCPP_INFO(this->get_logger(), "==Shutdown step motor==");
                 step_shut_down();
-                RCLCPP_INFO(this->get_logger(), "Shutdown step motor.");
             }
         }
 
@@ -140,6 +142,13 @@ class StepMotorControl : public rclcpp::Node {
 
         void step_motor_init() {
             //coding
+            /* 目前使用：PR0～PR2
+                    PR0：为位置模式保留
+                    PR1：正方向速度模式，速度大小于config中设置
+                    PR2：反方向速度模式，速度大小于config中设置
+            */
+
+            /*
             RCLCPP_INFO(this->get_logger(), "Init motor PR0...");
             write_single_register(0x01, 0x6200, 0x0041); // PR0 相对位置模式 
             // write_single_register(0x01, 0x6200, 0x0001); // PR0 绝对位置模式 
@@ -150,15 +159,42 @@ class StepMotorControl : public rclcpp::Node {
             std::this_thread::sleep_for(50ms);
             write_single_register(0x01, 0x6205, 0x0032); // PR0 减速度
             std::this_thread::sleep_for(50ms);
+            */
+
+            RCLCPP_INFO(this->get_logger(), "Init motor PR1...");
+            write_single_register(0x01, 0x6208, 0x0002);  //PR1速度模式
+            std::this_thread::sleep_for(50ms);
+            write_single_register(0x01, 0x620B, motor_vel_);  //速度设置
+            std::this_thread::sleep_for(50ms);
+
+            RCLCPP_INFO(this->get_logger(), "Init motor PR2...");
+            write_single_register(0x01, 0x6210, 0x0002);  //PR2速度模式
+            std::this_thread::sleep_for(50ms);
+            write_single_register(0x01, 0x6213, motor_vel_);  //速度设置
+            std::this_thread::sleep_for(50ms);
 
             RCLCPP_INFO(this->get_logger(), "Motor init done");
         }
 
         void step_shut_down() {
-            uint8_t shutdown[8] = {
+            uint8_t shutdown_tel[8] = {
                 0x01, 0x06, 0x60, 0x02, 0x00, 0x40, 0x37, 0xFA  //急停报文
             };
-            step_ser_.write(shutdown, 8);
+            step_ser_.write(shutdown_tel, 8);
+        }
+
+        void PR1_action() {
+            uint8_t PR1_act_tel[8] = {
+                0x01, 0x06, 0x60, 0x02, 0x00, 0x11, 0xF6, 0x06  //PR1运行报文
+            }; 
+            step_ser_.write(PR1_act_tel, 8);
+        }
+
+        void PR2_action() {
+            uint8_t PR2_act_tel[8] = {
+                0x01, 0x06, 0x60, 0x02, 0x00, 0x12, 0xB6, 0x07  //PR2运行报文
+            }; 
+            step_ser_.write(PR2_act_tel, 8);
         }
 
         // ===== 工具函数 =====
@@ -176,15 +212,15 @@ class StepMotorControl : public rclcpp::Node {
             return crc;
         }
 
-        bool write_single_register(uint8_t slave, uint16_t reg, uint16_t value) {  //寄存器写操作---slave：设备号 reg：寄存器地址 value：写入值
+        bool write_single_register(uint8_t slave, uint16_t reg, uint16_t value) {  //寄存器写操作 | slave---设备号 reg---寄存器地址 value---写入值
             std::vector<uint8_t> frame;
 
             frame.push_back(slave);
             frame.push_back(0x06);   //单数据写入
             frame.push_back(reg >> 8);
-            frame.push_back(reg & 0xFF);
+            frame.push_back(static_cast<uint8_t>(reg & 0xFF));
             frame.push_back(value >> 8);
-            frame.push_back(value & 0xFF);
+            frame.push_back(static_cast<uint8_t>(value & 0xFF));
 
             uint16_t crc = check_crc16_cal(frame.data(), frame.size());  //crc16校验码计算
             frame.push_back(crc & 0xFF);        // CRC low
