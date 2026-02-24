@@ -170,7 +170,7 @@ class StepMotorControl : public rclcpp::Node {
             RCLCPP_INFO(this->get_logger(), "Init motor PR2...");
             write_single_register(0x01, 0x6210, 0x0002);  //PR2速度模式
             std::this_thread::sleep_for(50ms);
-            write_single_register(0x01, 0x6213, motor_vel_);  //速度设置
+            write_single_register(0x01, 0x6213, (0xFFFF - motor_vel_));  //速度设置
             std::this_thread::sleep_for(50ms);
 
             RCLCPP_INFO(this->get_logger(), "Motor init done");
