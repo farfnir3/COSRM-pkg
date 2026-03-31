@@ -10,8 +10,10 @@ find_package(ament_cmake REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
+  "srv/ClawAngle.srv"
   "srv/MotorAngle.srv"
   "srv/SingleModule.srv"
+  "srv/StepMotor.srv"
   "msg/MotorState.msg"
 )
 

@@ -15,9 +15,11 @@
 #include "message_filters/time_synchronizer.h"
 #include "std_msgs/msg/string.hpp"
 #include "yaml-cpp/yaml.h"
+#include "motor_angle/srv/claw_angle.hpp"
 #include "motor_angle/srv/motor_angle.hpp"
 #include "motor_angle/srv/single_module.hpp"
 #include "motor_angle/msg/motor_state.hpp"
+using ClawAngle = motor_angle::srv::ClawAngle;
 using MotorAngles = motor_angle::srv::MotorAngle;
 using SingleModule = motor_angle::srv::SingleModule;
 using MotorState = motor_angle::msg::MotorState;
@@ -33,6 +35,10 @@ class MotorAngleSet : public rclcpp::Node {
 
             single_module_set_ = this->create_service<SingleModule>(
                 "/single_module_set", std::bind(&MotorAngleSet::callback_set_module, this, std::placeholders::_1, std::placeholders::_2));
+
+            // 新建夹爪控制service
+            claw_set_ = this->create_service<ClawAngle>(
+                "/claw_set", std::bind(&MotorAngleSet::callback_set_claw, this, std::placeholders::_1, std::placeholders::_2));
                 
             motor_state_pub_ = this->create_publisher<MotorState>("motor_state", 10);
             
@@ -99,6 +105,7 @@ class MotorAngleSet : public rclcpp::Node {
 
     private:
         // ===== ROS接口初始化 =====
+        rclcpp::Service<ClawAngle>::SharedPtr claw_set_;
         rclcpp::Service<MotorAngles>::SharedPtr motor_angle_set_;
         rclcpp::Service<SingleModule>::SharedPtr single_module_set_;
         rclcpp::Publisher<MotorState>::SharedPtr motor_state_pub_;
@@ -122,6 +129,30 @@ class MotorAngleSet : public rclcpp::Node {
 
         // ===== 电机控制程序 =====
         // 全电机控制
+        void callback_set_claw(const std::shared_ptr<ClawAngle::Request> req, std::shared_ptr<ClawAngle::Response> rep) {
+            RCLCPP_INFO(this->get_logger(), "Set claw angle: %d", req->claw_angle);
+            
+            uint8_t buffer[4] = {0};
+
+            buffer[0] = 0x04;
+            if(req->claw_angle < 0 || req->claw_angle > 255) {
+                RCLCPP_WARN(this->get_logger(), "Wrong angle input for claw!");
+                return;
+            }
+
+            u_int8_t highbyte = static_cast<uint8_t>((req->claw_angle >> 8) & 0xFF);
+            u_int8_t lowbyte = static_cast<uint8_t>(req->claw_angle & 0xFF);
+            buffer[1] = highbyte;
+            buffer[2] = lowbyte;
+
+            rep->sum = checksum_cal(buffer, 3);
+            buffer[3] = rep->sum;
+
+            std::string telegram_ = uint8ToHexString(buffer, 4);
+            RCLCPP_INFO(this->get_logger(), "The telegram is %s", telegram_.c_str());
+            ros_ser.write(buffer, 4);
+        }
+
         void callback_set_angles(const std::shared_ptr<MotorAngles::Request> req, std::shared_ptr<MotorAngles::Response> rep) {
             size_t counts = std::size(req->motor_angles);
             std::cout<<"size of request is "<<counts<<std::endl;
