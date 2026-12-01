@@ -1,0 +1,29 @@
+# Archives and generated outputs
+*.zip
+*.7z
+*.rar
+*.o
+*.obj
+*.d
+*.crf
+*.axf
+*.hex
+*.bin
+*.elf
+*.map
+*.lst
+*.lnp
+*.dep
+*.htm
+*.log
+*.lock
+*.uvguix.*
+*.uvoptx
+*.pyc
+__pycache__/
+.vscode/
+build/
+install/
+log/
+# Local test/build state
+firmware_syntax.log

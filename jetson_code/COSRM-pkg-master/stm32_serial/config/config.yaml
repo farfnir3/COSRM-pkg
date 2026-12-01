@@ -1,0 +1,8 @@
+# 4 joints x 2 motors + 1 wrist motor; this is NOT joint count.
+port_name: "/dev/ttyUSB0"
+baud_rate: 115200
+motor_count: 9
+read_poll_ms: 1
+io_timeout_ms: 20
+timeout_ms: 1000
+port_interrupt_times: 3  # retained for compatibility; raw RX logging is disabled
