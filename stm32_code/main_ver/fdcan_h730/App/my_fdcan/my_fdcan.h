@@ -5,6 +5,8 @@
 #include "main.h"
 
 
+extern volatile uint32_t fdcan_tx_errors;
+
 uint32_t get_fdcan_dlc(uint16_t size);
 uint16_t get_fdcan_data_size(uint32_t dlc);
 void fdcan_filter_init(FDCAN_HandleTypeDef *fdcanHandle);

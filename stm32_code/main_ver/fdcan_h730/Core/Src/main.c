@@ -63,10 +63,10 @@ uint16_t data_H, data_L;
 uint16_t claw_angle=0;
 
 uint8_t motor_count = 9;  //电机数量初始化
-uint16_t data[22]; 
+uint16_t data[ARM_MAX_MOTORS]; 
 uint16_t single_mod_data[12]; 
-int16_t pos_[22] = {0};
-int16_t tor_[22] = {0};
+int16_t pos_[ARM_MAX_MOTORS] = {0};
+int16_t tor_[ARM_MAX_MOTORS] = {0};
 
 uint16_t motor_init_flag = 0; //电机初始化零位标志
 uint16_t claw_connect = 1;
@@ -107,8 +107,14 @@ static volatile uint8_t uart_rx_fault;
 volatile uint32_t uart_rx_overflows, uart_rx_errors, uart_bad_frames;
 volatile uint32_t command_frames, feedback_frames, feedback_incomplete;
 static uint32_t uart_last_byte_tick;
-static uint8_t telemetry_buffer[192];
+static uint8_t telemetry_buffer[768];
 static uint32_t telemetry_tick, feedback_health_tick;
+/* 0=ready, 1=brake latch, 2=torque-off latch, 3=start/configuration lock. */
+static uint8_t control_state = 3;
+static uint16_t control_sequence;
+static uint8_t control_result, control_dirty = 1;
+static uint32_t control_status_tick;
+static void apply_control(uint8_t action, uint8_t requested_count, uint16_t sequence);
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -387,10 +393,9 @@ static void service_uart_rx(void)
 static void service_feedback(void)
 {
     uint32_t now = HAL_GetTick();
-    const uint16_t all = (1U << 9) - 1U;
+    uint32_t all = (1UL << motor_count) - 1UL;
     if ((uint32_t)(now - tick_100ms) >= FEEDBACK_QUERY_MS) {
         tick_100ms = now;
-        /* Skip a congested bus, keeping TX capacity for control commands. */
         if (HAL_FDCAN_GetTxFifoFreeLevel(&hfdcan1) > 10U) {
             read_motor_state_int16(&hfdcan1, count);
             if (++count > motor_count) count = 1;
@@ -400,37 +405,63 @@ static void service_feedback(void)
         feedback_health_tick = now;
         if ((motor_feedback_mask & all) != all) feedback_incomplete++;
     }
-    if ((uint32_t)(now - telemetry_tick) >= FEEDBACK_PUBLISH_MS &&
-        huart1.gState == HAL_UART_STATE_READY) {
+    if (huart1.gState != HAL_UART_STATE_READY) return;
+    uint8_t publish = (uint32_t)(now - telemetry_tick) >= FEEDBACK_PUBLISH_MS &&
+                      (motor_feedback_mask & all) == all;
+    if (!publish && !control_dirty && (uint32_t)(now-control_status_tick) < 100U) return;
+    int n = snprintf((char *)telemetry_buffer, sizeof(telemetry_buffer),
+                     "Control:[1,%u,%u,%u,%u]\n", (unsigned)motor_count,
+                     (unsigned)control_state, (unsigned)control_sequence, (unsigned)control_result);
+    if (publish) {
         uint32_t irq = __get_PRIMASK();
-        uint16_t mask;
         __disable_irq();
-        mask = motor_feedback_mask;
-        if ((mask & all) == all) {
-            for (uint8_t i = 0; i < 9; ++i) {
-                pos_[i] = motor_positions[i];
-                tor_[i] = motor_torques[i];
-            }
-            motor_feedback_mask = 0;
+        for (uint8_t i = 0; i < motor_count; ++i) {
+            pos_[i] = motor_positions[i]; tor_[i] = motor_torques[i];
         }
+        motor_feedback_mask = 0;
         __set_PRIMASK(irq);
-        /* Never publish a partial scan with silently stale/zero positions. */
-        if ((mask & all) == all) {
-            int n = snprintf((char *)telemetry_buffer, sizeof(telemetry_buffer), "Position:[");
-            for (uint8_t i = 0; i < 9; ++i)
-                n += snprintf((char *)telemetry_buffer+n, sizeof(telemetry_buffer)-n,
-                              i ? ", %d" : "%d", (int)pos_[i]);
-            n += snprintf((char *)telemetry_buffer+n, sizeof(telemetry_buffer)-n, "]\nTorque:[");
-            for (uint8_t i = 0; i < 9; ++i)
-                n += snprintf((char *)telemetry_buffer+n, sizeof(telemetry_buffer)-n,
-                              i ? ", %d" : "%d", (int)tor_[i]);
-            n += snprintf((char *)telemetry_buffer+n, sizeof(telemetry_buffer)-n, "]\n");
-            if (HAL_UART_Transmit_IT(&huart1, telemetry_buffer, (uint16_t)n) == HAL_OK) {
-                feedback_frames++;
-                telemetry_tick = now;
-            }
-        }
+        n += snprintf((char *)telemetry_buffer+n, sizeof(telemetry_buffer)-n, "Position:[");
+        for (uint8_t i = 0; i < motor_count; ++i)
+            n += snprintf((char *)telemetry_buffer+n, sizeof(telemetry_buffer)-n,
+                          i ? ", %d" : "%d", (int)pos_[i]);
+        n += snprintf((char *)telemetry_buffer+n, sizeof(telemetry_buffer)-n, "]\nTorque:[");
+        for (uint8_t i = 0; i < motor_count; ++i)
+            n += snprintf((char *)telemetry_buffer+n, sizeof(telemetry_buffer)-n,
+                          i ? ", %d" : "%d", (int)tor_[i]);
+        n += snprintf((char *)telemetry_buffer+n, sizeof(telemetry_buffer)-n, "]\n");
     }
+    if (HAL_UART_Transmit_IT(&huart1, telemetry_buffer, (uint16_t)n) == HAL_OK) {
+        control_dirty = 0; control_status_tick = now;
+        if (publish) { feedback_frames++; telemetry_tick = now; }
+    }
+}
+
+static void apply_control(uint8_t action, uint8_t requested_count, uint16_t sequence)
+{
+    control_sequence = sequence; control_result = 0; control_dirty = 1;
+    if (action > 3 || requested_count < 1 || requested_count > ARM_MAX_MOTORS) {
+        control_result = 1; return;
+    }
+    if (action == 0) {
+        if (control_state == 0) { control_result = 2; return; }
+        motor_count = requested_count; count = 1;
+        uint32_t irq = __get_PRIMASK(); __disable_irq();
+        motor_feedback_mask = 0; __set_PRIMASK(irq);
+        control_state = 3;
+    } else if (action == 1 || action == 2) {
+        control_state = action; /* Latch BEFORE sending any motor command. */
+        uint32_t errors = fdcan_tx_errors;
+        for (uint8_t i = 1; i <= motor_count; ++i) {
+            if (action == 1) set_motor_brake(&hfdcan1, i);
+            else set_motor_stop(&hfdcan1, i);
+        }
+        if (fdcan_tx_errors != errors) control_result = 3;
+    } else {
+        if (requested_count != motor_count) { control_result = 1; return; }
+        control_state = 0; /* Unlock only; never send a target or replay a command. */
+    }
+    uint32_t irq = __get_PRIMASK(); __disable_irq();
+    uart_rx_tail = uart_rx_head; __set_PRIMASK(irq);
 }
 
 uint16_t GetFrameLengthByHeader(uint8_t header) //获取帧长度
@@ -438,6 +469,7 @@ uint16_t GetFrameLengthByHeader(uint8_t header) //获取帧长度
     switch(header)
     {
         case 0x01: return 2*motor_count+2;  // header + int16_data*count + checksum
+        case 0x05: return 6;                // action, count, sequence16, checksum
         case 0x02: return 2;                // header + type
         case 0x03: return 7;                // header + module_num + int16_data*2 + checksum
 				case 0x04: return 4;								// header + int16_data + checksum
@@ -450,25 +482,30 @@ void ProcessFrame(uint8_t *frame)
 {
     uint8_t header = frame[0];
     uint16_t length = GetFrameLengthByHeader(header);
-    if (header == 0x01 || header == 0x03 || header == 0x04) {
+    if (header == 0x01 || header == 0x03 || header == 0x04 || header == 0x05) {
         if (RX_CheckSum(frame, (uint8_t)length) != 0) {
             uart_bad_frames++;
             return;
         }
     }
+    if (header == 0x05) {
+        apply_control(frame[1], frame[2], ((uint16_t)frame[3] << 8) | frame[4]);
+        return;
+    }
+    if ((header == 0x01 || header == 0x03 || header == 0x04) && control_state != 0) return;
     if (header == 0x01) {
-        for (uint8_t i = 0; i < 9; ++i) {
+        for (uint8_t i = 0; i < motor_count; ++i) {
             data[i] = ((uint16_t)frame[2*i+1] << 8) | frame[2*i+2];
             if (data[i] > 10000U) { uart_bad_frames++; return; }
         }
-        set_many_pos_int16(&hfdcan1, data[0], data[1], data[2], data[3],
-                          data[4], data[5], data[6], data[7], data[8]);
+        set_positions_count(&hfdcan1, data, motor_count);
         command_frames++;
     } else if (header == 0x03) {
         uint8_t module = frame[1];
         uint16_t a = ((uint16_t)frame[2] << 8) | frame[3];
         uint16_t b = ((uint16_t)frame[4] << 8) | frame[5];
-        if (module < 1 || module > 5 || a > 10000U ||
+        if (module < 1 || module > 5 || 2*module-1 > motor_count ||
+            (module < 5 && 2*module > motor_count) || a > 10000U ||
             b > (module == 5 ? 255U : 10000U)) { uart_bad_frames++; return; }
         set_pos_int16(&hfdcan1, 2*module-1, a);
         if (module == 5) set_claw(&hfdcan1, 5, b & 0xff);
@@ -480,17 +517,8 @@ void ProcessFrame(uint8_t *frame)
         set_claw(&hfdcan1, 5, angle & 0xff);
         command_frames++;
     } else if (header == 0xff) {
-        if (frame[1] == 0xff) {
-            for (uint8_t i = 1; i <= 9; ++i) set_motor_stop(&hfdcan1, i);
-        } else if (frame[1] >= 1 && frame[1] <= 5) {
-            set_motor_stop(&hfdcan1, 2*frame[1]-1);
-            if (frame[1] < 5) set_motor_stop(&hfdcan1, 2*frame[1]);
-        }
-        /* Discard commands queued before this stop. */
-        uint32_t irq = __get_PRIMASK();
-        __disable_irq();
-        uart_rx_tail = uart_rx_head;
-        __set_PRIMASK(irq);
+        /* Legacy shutdown is torque-off, now latched for the configured arm. */
+        apply_control(2, motor_count, control_sequence);
     } else if (header == 0x02) {
         /* Regular nonblocking telemetry carries the same state. */
         telemetry_tick = HAL_GetTick() - FEEDBACK_PUBLISH_MS;

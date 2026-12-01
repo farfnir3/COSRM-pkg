@@ -9,9 +9,9 @@ uint8_t fdcan1_rdata[64] = {0};
 motor_state_t motor_state;
 claw_state_t claw_state;
 volatile uint8_t motor_read_flag = 0;
-volatile int16_t motor_positions[9];
-volatile int16_t motor_torques[9];
-volatile uint16_t motor_feedback_mask;
+volatile int16_t motor_positions[ARM_MAX_MOTORS];
+volatile int16_t motor_torques[ARM_MAX_MOTORS];
+volatile uint32_t motor_feedback_mask;
 volatile uint32_t fdcan_rx_rejected;
 
 
@@ -978,14 +978,14 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs)
            Copy exactly four int16 values, excluding CAN-FD padding. */
         uint16_t id = (fdcan_rx_header1.Identifier >> 8) & 0x7f;
         if (len >= 11U && (fdcan_rx_header1.Identifier & 0xffU) == 0 &&
-            id >= 1 && id <= 9 && fdcan1_rdata[0] == 0x24 &&
+            id >= 1 && id <= ARM_MAX_MOTORS && fdcan1_rdata[0] == 0x24 &&
             fdcan1_rdata[1] == 4 && fdcan1_rdata[2] == 0) {
             memcpy(motor_state.data, &fdcan1_rdata[3], 8);
             motor_state.motor.id = id;
             motor_positions[id-1] = motor_state.motor.position;
             motor_torques[id-1] = motor_state.motor.torque;
             __DMB();
-            motor_feedback_mask |= (uint16_t)(1U << (id-1));
+            motor_feedback_mask |= (uint32_t)(1UL << (id-1));
             motor_read_flag = 1;
         } else if (len != 0) {
             fdcan_rx_rejected++;
@@ -1034,4 +1034,16 @@ void set_claw(FDCAN_HandleTypeDef *fdcanHandle, uint16_t claw_id, int8_t pos)
     memcpy(&cmd[1], &pos, sizeof(int8_t));
 		//                    ¼Ğ×¦id
     fdcan_send(fdcanHandle, claw_id, (uint8_t *)cmd, sizeof(cmd));
+}
+
+/* Keep the original nine-motor broadcast byte-for-byte. Other counts use
+   the existing addressed position command; no motor-side protocol changes. */
+void set_positions_count(FDCAN_HandleTypeDef *handle, const uint16_t *positions, uint8_t count)
+{
+    if (count == 9) {
+        set_many_pos_int16(handle, positions[0], positions[1], positions[2], positions[3],
+                          positions[4], positions[5], positions[6], positions[7], positions[8]);
+    } else if (count >= 1 && count <= ARM_MAX_MOTORS) {
+        for (uint8_t i = 0; i < count; ++i) set_pos_int16(handle, i+1, positions[i]);
+    }
 }

@@ -1,0 +1,9 @@
+uint8 CONFIGURE=0
+uint8 ESTOP=1
+uint8 RELEASE=2
+uint8 RESET=3
+uint8 action
+uint8 motor_count
+---
+bool accepted
+string message

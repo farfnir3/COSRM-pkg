@@ -128,10 +128,12 @@ typedef struct
 extern motor_state_t motor_state;
 extern claw_state_t claw_state;
 extern volatile uint8_t motor_read_flag;
-extern volatile int16_t motor_positions[9];
-extern volatile int16_t motor_torques[9];
-extern volatile uint16_t motor_feedback_mask;
+#define ARM_MAX_MOTORS 31U
+extern volatile int16_t motor_positions[ARM_MAX_MOTORS];
+extern volatile int16_t motor_torques[ARM_MAX_MOTORS];
+extern volatile uint32_t motor_feedback_mask;
 extern volatile uint32_t fdcan_rx_rejected;
+void set_positions_count(FDCAN_HandleTypeDef *handle, const uint16_t *positions, uint8_t count);
 
 
 /* dq µçÑ¹Ä£Ê½ */

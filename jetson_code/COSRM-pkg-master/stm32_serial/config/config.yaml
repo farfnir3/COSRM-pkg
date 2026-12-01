@@ -1,4 +1,4 @@
-# 4 joints x 2 motors + 1 wrist motor; this is NOT joint count.
+# Motor IDs 1..N; supported count 1..31. GUI can reconfigure while locked.
 port_name: "/dev/ttyUSB0"
 baud_rate: 115200
 motor_count: 9

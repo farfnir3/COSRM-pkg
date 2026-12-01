@@ -6,6 +6,7 @@
 #include <vector>
 #include "rclcpp/rclcpp.hpp"
 #include "std_msgs/msg/string.hpp"
+#include "std_msgs/msg/u_int8.hpp"
 #include "yaml-cpp/yaml.h"
 #include "motor_angle/srv/motor_angle.hpp"
 using MotorAngles = motor_angle::srv::MotorAngle;
@@ -15,8 +16,12 @@ public:
     ExperimentLoop() : Node("exp_loop") {
         const auto path = declare_parameter<std::string>("config_file", "src/stm32_serial/config/config.yaml");
         declare_parameter<std::string>("exp_file", "src/stm32_serial/config/exp.yaml");
-        if (YAML::LoadFile(path)["motor_count"].as<int>() != 9)
-            throw std::runtime_error("motor_count must be 9");
+        motor_count_ = YAML::LoadFile(path)["motor_count"].as<int>();
+        if (motor_count_ < 1 || motor_count_ > 31) throw std::runtime_error("motor_count must be 1..31");
+        count_sub_ = create_subscription<std_msgs::msg::UInt8>("motor_count", rclcpp::QoS(1).transient_local(),
+            [this](std_msgs::msg::UInt8::ConstSharedPtr msg) {
+                if (msg->data >= 1 && msg->data <= 31 && msg->data != motor_count_) { stop(); motor_count_ = msg->data; }
+            });
         client_ = create_client<MotorAngles>("/motor_angle_set");
         keys_ = create_subscription<std_msgs::msg::String>("/key_input", 10,
             [this](std_msgs::msg::String::ConstSharedPtr msg) {
@@ -25,6 +30,8 @@ public:
             });
     }
 private:
+    int motor_count_ = 9;
+    rclcpp::Subscription<std_msgs::msg::UInt8>::SharedPtr count_sub_;
     rclcpp::Client<MotorAngles>::SharedPtr client_;
     rclcpp::Subscription<std_msgs::msg::String>::SharedPtr keys_;
     rclcpp::TimerBase::SharedPtr timer_;
@@ -54,8 +61,8 @@ private:
             if (!angles.IsSequence() || angles.size() == 0) throw std::runtime_error("No motor_angles rows");
             std::vector<std::vector<int16_t>> validated;
             for (const auto& row : angles) {
-                if (!row.IsSequence() || row.size() != 9)
-                    throw std::runtime_error("Each row must contain 9 motor positions; the old 4-value example is incompatible");
+                if (!row.IsSequence() || row.size() != static_cast<size_t>(motor_count_))
+                    throw std::runtime_error("Each row must match the configured motor count");
                 std::vector<int16_t> values;
                 for (const auto& entry : row) {
                     int value = entry.as<int>();

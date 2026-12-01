@@ -1,3 +1,5 @@
+> Historical notes for the original nine-motor optimization. The GUI branch adds runtime counts, firmware acknowledgements, latched stops and live rate topics. See [GUI_GUIDE.md](GUI_GUIDE.md) for current behavior; fixed-nine and old stop/statistics descriptions below are superseded.
+
 # 机械臂控制链路优化记录
 
 本次针对 4 个双电机关节 + 1 个腕部电机，共 9 个电机。尚未上机验证。
